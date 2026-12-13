@@ -1,8 +1,8 @@
 """Generic RTSP known-path library (ingest ladder layer c).
 
-Paths seen across common camera families. ``{ch}`` is the channel
-(1-based). Probing tries these in order; a path only counts when a
-frame actually decodes (see ingest.py) — never on a 200 alone.
+Paths seen across common camera families. Probing tries these in
+order; a path only counts when a frame actually decodes (see
+ingest.py) — never on a 200 alone.
 """
 
 GENERIC_RTSP_PATHS = [
@@ -16,7 +16,7 @@ GENERIC_RTSP_PATHS = [
     "/cam/realmonitor?channel=1&subtype=1",
     "/h264/ch1/main/av_stream", "/h264/ch1/sub/av_stream",
     "/video1", "/video2", "/live", "/rtsp", "/1", "/0",
-    "/user=admin_password=_channel=1_stream=0.sdp",          # legacy CN
+    "/user={user}_password={password}_channel=1_stream=0.sdp",          # legacy CN
 ]
 
 GENERIC_SNAPSHOT_PATHS = [
@@ -31,7 +31,3 @@ GENERIC_MJPEG_PATHS = [
     "/video.mjpg", "/mjpg/video.mjpg", "/videostream.cgi",
     "/cgi-bin/mjpeg", "/axis-cgi/mjpg/video.cgi",
 ]
-
-
-def expand(paths, channel=1):
-    return [p.replace("{ch}", str(channel)) for p in paths]

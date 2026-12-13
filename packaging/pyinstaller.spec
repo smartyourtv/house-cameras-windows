@@ -13,14 +13,17 @@ Build (from the repo root, on Windows):
         --distpath dist --workpath build\\pyinstaller
 
 Produces a single-file, windowed exe named per config (for this app:
-``dist\\WindowsHealthRepair.exe``). No console window. UPX is OFF on
+``dist\\HouseCameras.exe``). No console window. UPX is OFF on
 purpose (UPX-packed exes draw antivirus false positives).
 
-Frozen-app contract the source must honour (see TEMPLATE-NOTES.md):
-``app_dir()`` must resolve next to the exe when ``sys.frozen`` is set
-(PyInstaller unpacks ``__file__`` into a temp dir that vanishes), and
-self-relaunch / scheduled-task command lines must not append a
-``.py`` script path when frozen.
+Frozen-app contract the source honours: user data (config, logs,
+recordings index) resolves through ``cameracore.store.data_dir()``
+— the per-user LOCALAPPDATA folder — never next to the exe and
+never in the PyInstaller temp unpack dir, so a frozen build and a
+source run share one config home. (PyInstaller unpacks
+``__file__`` into a temp dir that vanishes, which is why nothing
+durable may resolve through it.) Self-relaunch / scheduled-task
+command lines must not append a ``.py`` script path when frozen.
 """
 
 import json

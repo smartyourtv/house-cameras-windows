@@ -7,14 +7,15 @@ Unknown hosts are reported, never interrogated beyond banners.
 import concurrent.futures
 import http.client
 import ipaddress
+import re
 import socket
 import urllib.request
 
-from . import onvif
+from . import identity, onvif
 from .templates import identify_family
 from .util import LOG
 
-SCAN_PORTS = [554, 80, 8000, 8899, 9000]
+SCAN_PORTS = [554, 80, 8080, 8000, 8899, 9000]
 # VSCP search string recovered from the vendor SearchLib.dll
 # (hip2p-analysis/DISSECTION.md). The DLL's port set is undocumented;
 # these are the candidate ports the family's tools are known to use.
@@ -22,19 +23,60 @@ VSCP_PROBE = b"SEARCH * HDS/1.0\r\n\r\n"
 VSCP_PORTS = [8000, 8899, 34567]
 
 
-def local_subnet():
-    """The /24 this machine sits on, as a list of host strings."""
+def _interface_ipv4s():
+    """This machine's own IPv4 addresses, from the OS's interface
+    tables only. Pack K F19: discovery used to aim a UDP socket at
+    an external address (8.8.8.8) to learn the local IP — external
+    contact in a LAN-only-by-design app. Nothing here leaves the
+    machine: Linux reads its interfaces by ioctl, everything else
+    resolves its own hostname."""
+    ips = []
     try:
-        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        import fcntl
+        import os
+        import struct
+        for name in sorted(os.listdir("/sys/class/net")):
+            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                packed = fcntl.ioctl(
+                    s.fileno(), 0x8915,  # SIOCGIFADDR
+                    struct.pack("256s", name.encode()[:15]))
+                ips.append(socket.inet_ntoa(packed[20:24]))
+            except OSError:
+                continue
+            finally:
+                s.close()
+    except Exception:
+        pass
+    if not ips:
         try:
-            s.connect(("8.8.8.8", 80))
-            ip = s.getsockname()[0]
-        finally:
-            s.close()
+            for info in socket.getaddrinfo(socket.gethostname(), None,
+                                           socket.AF_INET):
+                ips.append(info[4][0])
+        except OSError:
+            pass
+    out = []
+    for ip in ips:
+        try:
+            addr = ipaddress.ip_address(ip)
+        except ValueError:
+            continue
+        if addr.is_private and not addr.is_loopback and ip not in out:
+            out.append(ip)
+    return out
+
+
+def local_subnet():
+    """Every host on the /24s this machine sits on (all of its
+    interfaces), as a list of host strings."""
+    hosts, seen = [], set()
+    for ip in _interface_ipv4s():
         net = ipaddress.ip_network(ip + "/24", strict=False)
-        return [str(h) for h in net.hosts()]
-    except OSError:
-        return []
+        for h in net.hosts():
+            if str(h) not in seen:
+                seen.add(str(h))
+                hosts.append(str(h))
+    return hosts
 
 
 def _tcp_open(host, port, timeout=0.45):
@@ -141,8 +183,14 @@ def sweep(hosts=None, log=LOG, max_workers=48):
             if reolink_probe(host):
                 family = "reolink"
                 detail += " Reolink API answered"
-        return {"host": host, "open_ports": open_ports, "family": family,
-                "via": "sweep", "detail": detail.strip()[:200]}
+        result = {"host": host, "open_ports": open_ports, "family": family,
+                  "via": "sweep", "detail": detail.strip()[:200]}
+        if 8080 in open_ports:
+            # The fleet's ONVIF device service lives on 8080; the
+            # resolver interrogates it unicast for the serial anchor
+            # (multicast WS-Discovery does not cross the extender).
+            result["onvif_port"] = 8080
+        return result
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
         for result in pool.map(check, hosts):
@@ -150,6 +198,15 @@ def sweep(hosts=None, log=LOG, max_workers=48):
                 live.append(result)
     live.sort(key=lambda r: r["host"])
     return live
+
+
+def _serial_from_scopes(scopes):
+    """A serial named in ONVIF scopes, or ''. Scopes are URIs; the
+    fleet's serial is the colonless MAC, so a labelled 12-hex value
+    is the shape worth trusting — an unlabelled hex string is not
+    identity evidence."""
+    m = re.search(r"(?i)serial[^0-9A-Fa-f]*([0-9A-Fa-f]{12})", scopes or "")
+    return m.group(1).upper() if m else ""
 
 
 def discover(log=LOG):
@@ -166,13 +223,19 @@ def discover(log=LOG):
             if entry.get("open_ports"):
                 cur["open_ports"] = sorted(set(cur.get("open_ports", []))
                                            | set(entry["open_ports"]))
+            for field in ("mac", "onvif_serial", "onvif_port", "onvif_xaddr"):
+                if not cur.get(field) and entry.get(field):
+                    cur[field] = entry[field]
         else:
             merged[key] = dict(entry)
 
     for entry in onvif.ws_discover():
         host = entry["xaddr"].split("://", 1)[-1].split(":")[0].split("/")[0]
+        macs = sorted(identity.find_macs(entry["scopes"]))
         add({"host": host, "via": "onvif", "family": identify_family(entry["scopes"]),
-             "detail": entry["scopes"][:200], "onvif_xaddr": entry["xaddr"]})
+             "detail": entry["scopes"][:200], "onvif_xaddr": entry["xaddr"],
+             "mac": macs[0] if macs else "",
+             "onvif_serial": _serial_from_scopes(entry["scopes"])})
     for entry in vscp_search(log=log):
         add(entry)
     for entry in sweep(log=log):
@@ -180,3 +243,23 @@ def discover(log=LOG):
     results = sorted(merged.values(), key=lambda r: r["host"])
     log("Discovery finished: %d device(s) answered." % len(results))
     return results
+
+
+def to_evidence(candidate):
+    """A merged discovery candidate as resolver Evidence. The MAC
+    face comes from the candidate when a reply carried it, else from
+    the neighbor table; the serial comes from scopes when labelled,
+    else is left for the resolver's unicast ONVIF interrogation.
+    ``frame_ok`` stays False here — only a real pulled frame sets it,
+    in the probing caller."""
+    mac = candidate.get("mac") or identity.neighbor_mac(candidate["host"])
+    tokens = set()
+    if candidate.get("family"):
+        tokens.add(candidate["family"].lower())
+    tokens |= {w.lower() for w in
+               re.split(r"[^A-Za-z0-9]+", candidate.get("detail", "")) if w}
+    return identity.Evidence(
+        host=candidate["host"], mac=mac,
+        onvif_serial=candidate.get("onvif_serial", ""),
+        family=candidate.get("family") or "",
+        tokens=tokens, detail=candidate.get("detail", ""))

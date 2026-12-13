@@ -42,9 +42,20 @@ def run_ladder(camera, onvif_xaddr="", stream_probe=None, snapshot_probe=None,
     cred = camera.credentials
     tpl = template_for(camera.family)
 
-    # (a) ONVIF
-    if onvif_xaddr:
-        uri = onvif_lookup(onvif_xaddr, cred.username, cred.password)
+    # (a) ONVIF — Pack F F03: this rung used to run only when a
+    # caller handed in an xaddr, and no caller did, so the ladder's
+    # advertised first rung was dead from the GUI. The ladder now
+    # derives the device-service address from the camera itself:
+    # its recorded ONVIF port when discovery/resolution set one,
+    # else the common doors in order (8080, then 80).
+    xaddrs = [onvif_xaddr] if onvif_xaddr else []
+    if not xaddrs and camera.host:
+        ports = [camera.onvif_port] if getattr(camera, "onvif_port", 0) \
+            else [8080, 80]
+        xaddrs = ["http://%s:%d/onvif/device_service" % (camera.host, p)
+                  for p in ports]
+    for xaddr in xaddrs:
+        uri = onvif_lookup(xaddr, cred.username, cred.password)
         split = onvif.split_rtsp_url(uri) if uri else None
         if split:
             host, port, path = split

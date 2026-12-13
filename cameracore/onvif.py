@@ -167,6 +167,166 @@ def get_stream_uri(device_xaddr, username="", password="", timeout=4.0):
         return None
 
 
+def get_device_information(device_xaddr, username="", password="",
+                           timeout=4.0):
+    """GetDeviceInformation -> dict(manufacturer, model, firmware,
+    serial, hardware_id), or None when the device does not answer.
+
+    The serial is this fleet's LAN identity anchor (Leg 1): on every
+    house camera it equals the MAC without colons, proven 2026-11-20.
+    Reading it at a candidate address is how the resolver proves the
+    device there IS the camera — before any frame is trusted."""
+    try:
+        root = _soap(device_xaddr, "<tds:GetDeviceInformation/>",
+                     username, password, timeout)
+    except Exception:
+        return None
+    info = {
+        "manufacturer": _find_text(root, "Manufacturer"),
+        "model": _find_text(root, "Model"),
+        "firmware": _find_text(root, "FirmwareVersion"),
+        "serial": _find_text(root, "SerialNumber"),
+        "hardware_id": _find_text(root, "HardwareId"),
+    }
+    return info if any(info.values()) else None
+
+
+def get_services(device_xaddr, username="", password="", timeout=4.0):
+    """GetServices -> {short_name: xaddr} for every service the
+    device LISTS (media, ptz, events, imaging, device, analytics…).
+
+    Listing is ADVERTISEMENT, not proof (future-proofing amendment,
+    rule 1): today's fleet lists a PTZ service it has no motor for.
+    Callers record these as advertised and prove the ones they mean
+    to use with a read-only call (see ptz_status). Returns {} when
+    the device does not answer."""
+    try:
+        root = _soap(device_xaddr,
+                     "<tds:GetServices><tds:IncludeCapability>false"
+                     "</tds:IncludeCapability></tds:GetServices>",
+                     username, password, timeout)
+    except Exception:
+        return {}
+    services = {}
+    for el in root.iter():
+        if _local(el.tag) != "Service":
+            continue
+        ns = ""
+        xaddr = ""
+        for sub in el.iter():
+            name = _local(sub.tag)
+            if name == "Namespace" and sub.text:
+                ns = sub.text.strip()
+            elif name == "XAddr" and sub.text:
+                xaddr = sub.text.strip()
+        if ns and xaddr:
+            # http://www.onvif.org/ver20/ptz/wsdl -> "ptz"
+            parts = ns.rstrip("/").split("/")
+            short = parts[-2] if parts[-1] == "wsdl" else ns
+            services[short] = xaddr
+    return services
+
+
+def get_ptz_presets(ptz_xaddr, profile_token, username="",
+                    password="", timeout=4.0):
+    """GetPresets -> [preset names] for a profile (D2 seat: the
+    record carries the preset list a real PTZ camera reports, so
+    the control area renders from data). Read-only; [] when the
+    service does not answer or holds no presets."""
+    if not ptz_xaddr or not profile_token:
+        return []
+    body = ('<tptz:GetPresets xmlns:tptz='
+            '"http://www.onvif.org/ver20/ptz/wsdl">'
+            "<tptz:ProfileToken>%s</tptz:ProfileToken>"
+            "</tptz:GetPresets>" % profile_token)
+    try:
+        root = _soap(ptz_xaddr, body, username, password, timeout)
+    except Exception:
+        return []
+    names = []
+    for el in root.iter():
+        if _local(el.tag) == "Preset":
+            name = _find_text(el, "Name") or el.get("token", "")
+            if name:
+                names.append(name)
+    return names
+
+
+def ptz_status(ptz_xaddr, profile_token, username="", password="",
+               timeout=4.0):
+    """Prove a PTZ service is REAL, read-only: GetStatus must answer
+    with an actual status for the profile. An advertised-but-unfitted
+    PTZ (today's fleet) fails this — the service lists itself but
+    has nothing to report. Returns True only on a real answer."""
+    if not ptz_xaddr or not profile_token:
+        return False
+    body = ('<tptz:GetStatus xmlns:tptz='
+            '"http://www.onvif.org/ver20/ptz/wsdl">'
+            "<tptz:ProfileToken>%s</tptz:ProfileToken>"
+            "</tptz:GetStatus>" % profile_token)
+    try:
+        root = _soap(ptz_xaddr, body, username, password, timeout)
+    except Exception:
+        return False
+    return any(_local(el.tag) == "PTZStatus" for el in root.iter())
+
+
+def get_profiles(device_xaddr, username="", password="", timeout=4.0):
+    """GetProfiles -> [{token, width, height, encoding}] in device
+    order, or [] when the media service does not answer. The tokens
+    are what a camera record stores (Leg 1: stream profile tokens)."""
+    try:
+        root = _soap(device_xaddr,
+                     "<tds:GetCapabilities><tds:Category>Media</tds:Category>"
+                     "</tds:GetCapabilities>", username, password, timeout)
+        media_xaddr = ""
+        for el in root.iter():
+            if _local(el.tag) == "Media":
+                media_xaddr = _find_text(el, "XAddr")
+                break
+        if not media_xaddr:
+            return []
+        root = _soap(media_xaddr, "<trt:GetProfiles/>",
+                     username, password, timeout)
+    except Exception:
+        return []
+    profiles = []
+    for el in root.iter():
+        if _local(el.tag) != "Profiles":
+            continue
+        entry = {"token": el.get("token", ""), "width": 0, "height": 0,
+                 "encoding": "", "audio": False}
+        for sub in el.iter():
+            name = _local(sub.tag)
+            if name == "Width" and sub.text:
+                entry["width"] = int(sub.text) if sub.text.isdigit() else 0
+            elif name == "Height" and sub.text:
+                entry["height"] = int(sub.text) if sub.text.isdigit() else 0
+            elif name == "Encoding" and sub.text and not entry["encoding"]:
+                entry["encoding"] = sub.text.strip()
+            elif name in ("AudioEncoderConfiguration",
+                          "AudioSourceConfiguration"):
+                # D8 seat: the profile carries audio — two-way talk
+                # starts from a camera that offers a channel at all.
+                entry["audio"] = True
+        if entry["token"]:
+            profiles.append(entry)
+    return profiles
+
+
+def main_sub_tokens(profiles):
+    """(main_token, sub_token) from a get_profiles() list: the largest
+    picture is the main stream, the smallest the sub — the fleet's
+    shape. Either may be '' when the list is short."""
+    if not profiles:
+        return "", ""
+    ordered = sorted(profiles,
+                     key=lambda p: p["width"] * p["height"], reverse=True)
+    main = ordered[0]["token"]
+    sub = ordered[-1]["token"] if len(ordered) > 1 else ""
+    return main, sub
+
+
 _RTSP_SPLIT = re.compile(r"(?i)^rtsp://([^/]+)(/.*)?$")
 
 

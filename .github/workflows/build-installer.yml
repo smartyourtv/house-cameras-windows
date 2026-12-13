@@ -61,6 +61,14 @@ jobs:
           python ${{ steps.cfg.outputs.source_file }} --self-test
           if ($LASTEXITCODE -ne 0) { throw "self-test failed" }
 
+      # Pack C F02: the packaging validator is a failing gate, not
+      # a script nobody runs — a version/naming drift stops here.
+      - name: Packaging validator gate
+        shell: pwsh
+        run: |
+          python packaging/validate_packaging.py .
+          if ($LASTEXITCODE -ne 0) { throw "packaging validation failed" }
+
       - name: Install PyInstaller
         run: python -m pip install "pyinstaller>=6,<7"
 

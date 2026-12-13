@@ -130,13 +130,16 @@ def verify_download(path, size=None, sha256=None):
     try:
         if size is not None and os.path.getsize(path) != int(size):
             return False, "downloaded file is the wrong size"
-        if sha256:
-            h = hashlib.sha256()
-            with open(path, "rb") as fh:
-                for chunk in iter(lambda: fh.read(1 << 20), b""):
-                    h.update(chunk)
-            if h.hexdigest().lower() != str(sha256).lower():
-                return False, "downloaded file failed its safety check"
+        # Pack C L5: the checksum is mandatory — a release without
+        # one is never installed unverified.
+        if not sha256:
+            return False, "the release carries no safety checksum"
+        h = hashlib.sha256()
+        with open(path, "rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+        if h.hexdigest().lower() != str(sha256).lower():
+            return False, "downloaded file failed its safety check"
         return True, ""
     except OSError as exc:
         return False, str(exc)

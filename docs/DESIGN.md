@@ -147,8 +147,97 @@ use, instead of promising a path that doesn't exist.
   synthetic-stream decode test, installer built on a real Windows
   runner and smoke-tested there (`--version`, `--self-test`).
 
+## Recording — viewer + DVR, one total package (owner ruling 2026-11-06)
+
+Owner ruling, 2026-11-06 (via Main Chat 2): recording is IN scope
+for this app. House Cameras is viewer + DVR as ONE total package —
+the app is part of Scout, and an install on any machine carries the
+whole package, not a viewer-only subset. This reverses the v1 line
+that put recording out of scope (marked as removed below).
+
+- **Any install can record.** Which installs DO record is a
+  per-install Settings choice (recorder on/off, default OFF).
+  **Bill is this house's designated recorder (primary)** — Bill is
+  the house's camera device. A ThinkPad/Scout install records if
+  needed (secondary — while Bill is down, or for a specific need).
+- **One-recorder discipline.** By house rule only one install is
+  the active recorder at a time, so the fleet never silently
+  records the same cameras three times over. The app's Status
+  screen says plainly whether recording is ON on that machine.
+- **Disk + retention are app settings** (a consequence named to
+  the owner in the same exchange and accepted): storage folder,
+  retention by days and/or a size cap with oldest footage deleted
+  first, and a per-camera choice of what records. A full disk is
+  a stated Status-screen state, never a silent stop.
+- **Alongside what already exists** — stated plainly, not silently
+  duplicated:
+  - The ThinkPad streamer already pulls the camera streams to
+    serve live frames to Scout / God's Eye. That is a frame
+    service, not an archive; app recording does not replace it,
+    and it does not replace app recording.
+  - Bill already runs the vendor client. Any recording that
+    client does is the vendor's own silo; the app's recording is
+    the Scout-family record, under this app's settings, laid out
+    the same on both platforms.
+  - The standalone DVR on the LAN keeps its own recordings on
+    its own disk. The app neither manages nor copies it; the
+    app's DVR row (viewing that unit's feed via the laptop
+    relay) is a viewing feature, separate from app recording.
+- Sequencing: this amendment is paper only. No build before
+  Nov 15 (schedule-lock; the owner has not overridden it).
+
+## Automatic discovery (owner ruling 2026-11-06, second requirement)
+
+Owner ruling, 2026-11-06 12:01 (via Main Chat 2), same amendment
+as Recording above: the app finds its cameras BY ITSELF.
+
+- The app scans the LAN for known cameras **at startup** and
+  **whenever a tile loses its camera**, and shows what it found
+  on its own — no button press, no typed addresses. (Today's
+  build has discovery, but it runs only when told and never
+  re-finds a moved camera — the direct cause of the Nov 6
+  stale-address failure on this machine.)
+- **Repointing only on identity proof** — a camera UID (ONVIF
+  UUID / HiP2P UID), its MAC (including translated faces: behind
+  a range extender a camera wears a translated MAC, and matching
+  uses the surviving tail/alias forms), or a frame actually
+  pulled from the candidate address. Never on address alone.
+  A shared vendor banner is family evidence, not identity —
+  sibling cameras run identical firmware (proven the hard way
+  on the Android build, 2026-11-02).
+- **Unknown devices are never auto-trusted.** A device that
+  matches no known camera appears as found-but-unclaimed, for
+  the user to add deliberately; it never silently takes a known
+  camera's slot or credentials.
+- **Setup as easy as possible, no calibration.** A user never
+  types an address for a camera the app can find and prove;
+  manual entry stays as the fallback for what discovery cannot
+  prove. When a moved camera cannot be proven, the tile says so
+  plainly and keeps the last address; scans, proofs used, and
+  repoints are visible on the diagnostics/Status screen.
+
+## View navigation — the way back is IN the app (owner ruling 2026-11-06, third requirement)
+
+Owner ruling, 2026-11-06 12:13 (via Main Chat 2), joining the
+recording + automatic-discovery amendment. Zooming into one
+camera works today, but there is no clear way back to the
+all-cameras wall; the owner wants the way back IN THE
+APPLICATION — "not from you explaining… something simple."
+
+- **The way in stays:** click a tile → single view.
+- **The way back:** a plainly labeled **ALL CAMERAS** control,
+  **always visible** in single view, **one click** back to the
+  wall. The label is the words ALL CAMERAS — plain language,
+  no icon-only mystery, nothing to be taught; a guest at the
+  screen finds it without asking.
+- Keyboard/remote equivalents stay as second ways back; the
+  labeled control is the obvious one.
+- Same amendment terms: paper only, build after Nov 15.
+
 ## Out of scope for v1
-Recording/DVR, PTZ controls (templates reserve the fields), two-way
+Recording/DVR — REMOVED from this list by the owner ruling of
+2026-11-06 (see "Recording — viewer + DVR, one total package"
+above). PTZ controls (templates reserve the fields), two-way
 talk, remote (off-LAN) viewing — the relay lane owns remote viewing.
 PPPP/PPCS LAN-direct leg: only if the queued ThinkPad-side test ever
 proves the house cameras speak it (spec §3).

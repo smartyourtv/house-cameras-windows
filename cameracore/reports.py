@@ -42,7 +42,10 @@ def format_report(etype, evalue, etb, log_tail=None):
         "App: %s %s" % (APP_NAME, APP_VERSION),
         "Device: %s %s (%s)" % (platform.system(), platform.release(),
                                 platform.machine()),
-        "Error: %s: %s" % (getattr(etype, "__name__", etype), evalue),
+        # Pack D F04: the Error line is redacted like everything
+        # else — an exception value can carry a credential shape.
+        "Error: %s: %s" % (getattr(etype, "__name__", etype),
+                           redact(str(evalue))),
         "",
         "Details:",
     ]

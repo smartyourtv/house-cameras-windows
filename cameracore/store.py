@@ -6,6 +6,17 @@ running on Windows; elsewhere a clearly-marked plain fallback is used
 so tests/dev on other platforms still work — the shipped app always
 runs on Windows, where DPAPI applies.
 
+Credential rules (Pack D, 2026-11-22): protection failure is LOUD.
+On Windows, if DPAPI cannot protect a credential, saving refuses —
+a reversibly-encoded secret is never written by the shipped app.
+If a stored credential cannot be unlocked (key loss, a config
+carried from another Windows user), the login is flagged by name
+in ``LAST_UNLOCK_FAILURES`` for the user to re-enter — never
+silently emptied. A legacy value with no protection prefix is a
+pre-protection plaintext: it is read once and protected on the
+next save (migration, not a drop). Seeds are password-free by
+rule: a seed carrying a password is refused and logged (F18).
+
 Self-repair rules (standing, 2026-10-17): if the config is unreadable
 or malformed, keep the broken file as ``cameras.json.bad-<stamp>``,
 restore the last known-good backup if one verifies, else fall back to
@@ -73,22 +84,37 @@ def protect_password(password):
     out = _dpapi(password.encode("utf-8"), protect=True)
     if out is not None:
         return _DPAPI_PREFIX + base64.b64encode(out).decode("ascii")
+    if sys.platform == "win32":
+        # Pack D F01: on the platform the app ships on, a protection
+        # failure refuses the save — never a silent plain fallback.
+        raise ProtectionError(
+            "Windows could not protect the camera login, so nothing "
+            "was saved. The login is never stored unprotected.")
     return _PLAIN_PREFIX + base64.b64encode(password.encode("utf-8")).decode("ascii")
 
 
+class ProtectionError(RuntimeError):
+    pass
+
+
 def unprotect_password(stored):
+    """Returns the clear value, or None when a protected value
+    cannot be unlocked (Pack D F09 — the caller flags the login
+    for re-entry instead of silently using an empty password).
+    A value with no prefix is a legacy plaintext: returned as-is
+    so it migrates on the next save instead of being dropped."""
     if not stored:
         return ""
     try:
         if stored.startswith(_DPAPI_PREFIX):
             raw = base64.b64decode(stored[len(_DPAPI_PREFIX):])
             out = _dpapi(raw, protect=False)
-            return out.decode("utf-8") if out is not None else ""
+            return out.decode("utf-8") if out is not None else None
         if stored.startswith(_PLAIN_PREFIX):
             return base64.b64decode(stored[len(_PLAIN_PREFIX):]).decode("utf-8")
     except Exception:
-        return ""
-    return ""
+        return None
+    return stored
 
 
 # --- starter list ------------------------------------------------------------
@@ -108,7 +134,18 @@ def default_cameras(base=None):
     if os.path.exists(path):
         try:
             with open(path, "r", encoding="utf-8") as fh:
-                return _parse(fh.read())
+                text = fh.read()
+            # F18: seeds are password-free by rule — enforced here,
+            # not trusted. A seed carrying a password is refused.
+            raw = json.loads(text)
+            for entry in raw.get("cameras", []):
+                cred = entry.get("credentials") or {}
+                if cred.get("password"):
+                    LOG("The fleet seed carries a camera password — "
+                        "refused. Seeds are password-free by rule; "
+                        "the login is entered on the machine.")
+                    return []
+            return _parse(text)
         except Exception:
             pass
     return []
@@ -116,11 +153,37 @@ def default_cameras(base=None):
 
 # --- load / save with repair ----------------------------------------------
 
+# Names of cameras whose stored login could not be unlocked at the
+# last load (Pack D F09) — surfaced in Diagnostics so the user
+# re-enters that login instead of wondering why it fails silently.
+LAST_UNLOCK_FAILURES = []
+
+
 def _parse(text):
     data = json.loads(text)
     if not isinstance(data, dict) or not isinstance(data.get("cameras"), list):
         raise ValueError("config shape not recognized")
-    return [Camera.from_dict(c, unprotect=unprotect_password) for c in data["cameras"]]
+    del LAST_UNLOCK_FAILURES[:]
+    cams = []
+    for entry in data["cameras"]:
+        entry = dict(entry)
+        cred = dict(entry.get("credentials") or {})
+        for key in ("username", "password"):
+            value = cred.get(key, "")
+            if isinstance(value, str) and value.startswith(
+                    (_DPAPI_PREFIX, _PLAIN_PREFIX)):
+                out = unprotect_password(value)
+                if out is None:
+                    LAST_UNLOCK_FAILURES.append(entry.get("name", "camera"))
+                    out = ""
+                cred[key] = out
+        entry["credentials"] = cred
+        cams.append(Camera.from_dict(entry))
+    if LAST_UNLOCK_FAILURES:
+        LOG("The stored login for %s could not be unlocked on this "
+            "computer — re-enter it in Camera settings."
+            % ", ".join(LAST_UNLOCK_FAILURES))
+    return cams
 
 
 def load_cameras(path=None, log=LOG):
@@ -158,12 +221,17 @@ def load_cameras(path=None, log=LOG):
     cams = default_cameras(os.path.dirname(path) or None)
     save_cameras(cams, path=path)
     try:
-        with open(path, "r", encoding="utf-8") as fh:
+        with open(path, "r", encoding="utf-8") as fh:  # verify repair
             _parse(fh.read())
         log("Config repaired with the starter camera list and verified.")
+        return cams, True
     except Exception as exc:
-        log("Config repair FAILED verification (%s)." % exc)
-    return cams, True
+        # Pack E F05: a repair that fails verification is NOT
+        # reported as repaired — the old code logged the failure
+        # and still returned "repaired".
+        log("Config repair FAILED verification (%s) — the app will "
+            "run on the starter list, but this is not a repair." % exc)
+        return cams, False
 
 
 def save_cameras(cameras, path=None):

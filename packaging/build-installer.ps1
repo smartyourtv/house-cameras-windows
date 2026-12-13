@@ -20,7 +20,9 @@
   Build only the standalone exe, not the installer.
 
 .PARAMETER SkipTests
-  Skip the test gate. Not recommended; CI never skips.
+  Skip the test gate. Owner-gated (Pack C F23): refuses to run
+  unless HOUSECAMERAS_ALLOW_SKIP_TESTS=1 is set in the environment,
+  so a release cannot skip tests silently. CI never skips.
 #>
 [CmdletBinding()]
 param(
@@ -38,13 +40,22 @@ $SetupPath = Join-Path $RepoRoot ("dist\" + $Config.setup_name)
 
 Push-Location $RepoRoot
 try {
+    if ($SkipTests -and $env:HOUSECAMERAS_ALLOW_SKIP_TESTS -ne "1") {
+        throw "SkipTests is owner-gated: set HOUSECAMERAS_ALLOW_SKIP_TESTS=1 to skip the test gate deliberately."
+    }
     if (-not $SkipTests) {
         Write-Host "== Test gate: unit tests + self-test =="
         python -m unittest discover -s tests
         if ($LASTEXITCODE -ne 0) { throw "unit tests failed" }
         python $Config.source_file --self-test
         if ($LASTEXITCODE -ne 0) { throw "self-test failed" }
+    } else {
+        Write-Host "!! TEST GATE SKIPPED by explicit owner gate (HOUSECAMERAS_ALLOW_SKIP_TESTS=1) !!"
     }
+
+    Write-Host "== Packaging validator gate (Pack C F02) =="
+    python (Join-Path $PackagingDir "validate_packaging.py") $RepoRoot
+    if ($LASTEXITCODE -ne 0) { throw "packaging validation failed" }
 
     Write-Host "== PyInstaller: $($Config.exe_name) =="
     python -c "import PyInstaller" 2>$null

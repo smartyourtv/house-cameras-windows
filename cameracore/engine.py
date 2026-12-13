@@ -90,7 +90,11 @@ class CameraWorker:
 
     def _run_stream(self):
         import cv2  # local: keeps --self-test importable without cv2
-        backoff = 2.0
+        # Tiered backoff (Leg 2, field pattern): a struggling camera
+        # is courted, not hammered — 1s, 5s, 10s, then 60s steady.
+        # Any delivered frame resets the ladder.
+        ladder = [1.0, 5.0, 10.0, 60.0]
+        rung = 0
         while not self._stop.is_set():
             cap = None
             try:
@@ -98,31 +102,35 @@ class CameraWorker:
                 cap = cv2.VideoCapture(self._stream_url(), cv2.CAP_FFMPEG)
                 if not cap.isOpened():
                     raise RuntimeError("stream would not open")
-                backoff = 2.0
                 while not self._stop.is_set():
                     ok, frame = cap.read()
                     if not ok or frame is None:
                         raise RuntimeError("stream ended")
                     self._set_frame(frame)
+                    rung = 0
             except Exception as exc:
                 self._status = "error"
                 self.log("%s: %s — retrying in %ds"
-                         % (self.camera.name, exc, int(backoff)))
+                         % (self.camera.name, exc, int(ladder[rung])))
             finally:
                 if cap is not None:
                     try:
                         cap.release()
                     except Exception:
                         pass
-            if self._stop.wait(backoff):
+            if self._stop.wait(ladder[rung]):
                 break
-            backoff = min(backoff * 1.6, 30.0)
+            rung = min(rung + 1, len(ladder) - 1)
 
     def _run_snapshot(self):
         cred = self.camera.credentials
         opener = _http_opener(cred.username, cred.password, self.camera.host)
         url = build_url("http", self.camera.host, self.source.port or 80,
                         self.source.path)
+        # Same tiered backoff as the stream loop (038 F24: this loop
+        # used to poll every 2s forever on error).
+        ladder = [2.0, 5.0, 10.0, 60.0]
+        rung = 0
         while not self._stop.is_set():
             try:
                 req = urllib.request.Request(url)
@@ -131,11 +139,15 @@ class CameraWorker:
                 if data[:2] == b"\xff\xd8":  # JPEG magic
                     self._set_frame(data, is_jpeg=True)
                     self._status = "live"
+                    rung = 0
                 else:
                     self._status = "error"
             except Exception:
                 self._status = "error"
-            self._stop.wait(2.0)
+            if self._stop.wait(ladder[rung]):
+                break
+            if self._status == "error":
+                rung = min(rung + 1, len(ladder) - 1)
 
 
 def probe_stream(url, timeout=3.0):

@@ -9,24 +9,39 @@ import threading
 import time
 
 _URL_CRED_RE = re.compile(r"(?i)\b(rtsp|rtsps|http|https)://([^/@\s:]+)(:[^/@\s]*)?@")
+_PW_SHAPE_RE = re.compile(r"(?i)\b(password|passwd|pwd)\s*[:=]\s*[^\s&\"',;]+")
 
 
 def redact(text):
-    """Replace ``scheme://user:pass@`` with ``scheme://***@`` in text."""
+    """Strip credential shapes from text: ``scheme://user:pass@``
+    userinfo AND bare ``password=<value>`` shapes (the XMEye path
+    form, an exception message carrying a login — Pack D F04:
+    redaction that only knows URLs is blind to both)."""
     if text is None:
         return ""
-    return _URL_CRED_RE.sub(lambda m: "%s://***@" % m.group(1), str(text))
+    out = _URL_CRED_RE.sub(lambda m: "%s://***@" % m.group(1), str(text))
+    return _PW_SHAPE_RE.sub(lambda m: "%s=***" % m.group(1), out)
 
 
 def build_url(scheme, host, port, path, username="", password=""):
     """Build a stream URL in memory. The result is sensitive: use it to
     connect, never to log or store (audit item 2 — URLs are built at
-    connect time from a separate credentials object, never stored)."""
+    connect time from a separate credentials object, never stored).
+
+    Some families (XMEye / legacy CN) take the login inside the path
+    itself. Templates carry ``{user}`` / ``{password}`` placeholders —
+    never a baked credential (Pack D) — and the login is substituted
+    here, at connect time, from the camera's own credentials. When a
+    path carries its own login, the userinfo form is not added."""
     if not path.startswith("/"):
         path = "/" + path
+    from urllib.parse import quote
+    path_login = "{user}" in path or "{password}" in path
+    if path_login:
+        path = path.replace("{user}", quote(username, safe=""))
+        path = path.replace("{password}", quote(password, safe=""))
     auth = ""
-    if username:
-        from urllib.parse import quote
+    if username and not path_login:
         auth = quote(username, safe="")
         if password:
             auth += ":" + quote(password, safe="")

@@ -7,34 +7,37 @@
 ; creates a Start Menu shortcut (+ optional Desktop shortcut), and
 ; registers a standard uninstaller (Settings > Apps).
 ;
-; Every per-app value is an Inno preprocessor define with a default
-; for THIS app below. The build script / CI passes /D defines read
-; from packaging\app-config.json, e.g.:
+; Every per-app value is an Inno preprocessor define whose default
+; below is THIS app's value, taken from packaging\app-config.json —
+; a bare ISCC run therefore builds House Cameras, never some other
+; app (Pack C F07: the template's original defaults named a
+; different app entirely). The build script / CI passes /D defines
+; read from packaging\app-config.json, e.g.:
 ;   ISCC /DMyAppName="Other App" /DMyExeName="Other.exe" setup.iss
 ; See TEMPLATE-NOTES.md before reusing: each app MUST get its own
 ; MyAppId GUID (that is the uninstall identity in Windows).
 ; =====================================================================
 
 #ifndef MyAppId
-  #define MyAppId "DAD27740-5D41-490B-8A4F-67261960D5A1"
+  #define MyAppId "FCE5ED20-E8FB-4E8E-A321-74310CA2A958"
 #endif
 #ifndef MyAppName
-  #define MyAppName "Windows Health & Repair"
+  #define MyAppName "House Cameras"
 #endif
 #ifndef MyAppVersion
-  #define MyAppVersion "1.0.0"
+  #define MyAppVersion "1.0.1"
 #endif
 #ifndef MyAppPublisher
   #define MyAppPublisher "smartyourtv"
 #endif
 #ifndef MyExeName
-  #define MyExeName "WindowsHealthRepair.exe"
+  #define MyExeName "HouseCameras.exe"
 #endif
 #ifndef MyInstallFolder
-  #define MyInstallFolder "WindowsHealthRepair"
+  #define MyInstallFolder "HouseCameras"
 #endif
 #ifndef MySetupBaseName
-  #define MySetupBaseName "WindowsHealthRepair-Setup"
+  #define MySetupBaseName "HouseCameras-Setup"
 #endif
 ; Path to the PyInstaller output. Default assumes this .iss lives in
 ; packaging\ and PyInstaller wrote to <repo root>\dist\.
@@ -89,3 +92,19 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyExeName}"; Tasks: deskt
 
 [Run]
 Filename: "{app}\{#MyExeName}"; Description: "Launch {#MyAppName} now"; Flags: nowait postinstall skipifsilent
+
+[Code]
+// Pack C F11: silent installs are refused. This installer is for a
+// person at the machine; /SILENT and /VERYSILENT would install with
+// no human present and no chance to read anything. (Revisit only
+// on an explicit HQ ruling recorded in the build record.)
+function InitializeSetup(): Boolean;
+begin
+  Result := True;
+  if WizardSilent() then
+  begin
+    MsgBox('This installer must be run normally, not silently. ' +
+           'Double-click it and follow the steps.', mbError, MB_OK);
+    Result := False;
+  end;
+end;

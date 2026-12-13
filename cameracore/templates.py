@@ -59,9 +59,9 @@ TEMPLATES = {
     "xmeye": {
         "label": "XMEye family",
         "ports": [554, 80, 34567],
-        "main": CameraSource(kind="rtsp", path="/user=admin_password=_channel=1_stream=0.sdp",
+        "main": CameraSource(kind="rtsp", path="/user={user}_password={password}_channel=1_stream=0.sdp",
                              port=554, via="template"),
-        "sub": CameraSource(kind="rtsp", path="/user=admin_password=_channel=1_stream=1.sdp",
+        "sub": CameraSource(kind="rtsp", path="/user={user}_password={password}_channel=1_stream=1.sdp",
                             port=554, via="template"),
         "snapshot": "/snapshot.jpg",
         "match": ["xmeye", "xm "],
